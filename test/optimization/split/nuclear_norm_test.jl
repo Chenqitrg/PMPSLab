@@ -1,6 +1,6 @@
 using PMPSLab: NuclearNorm
 using Test, LinearAlgebra, Random, TensorKit, PMPSLab
-import LatticeIteratorLab, TensorLinearSolveLab, ExperimentLab
+import LatticeIteratorLab, TensorLinearSolveLab
 
 @testset "Nuclear norm configuration is available" begin
     @test isdefined(PMPSLab, :NuclearNorm)
@@ -59,7 +59,7 @@ end
     algorithm = ALSSplit(sweep=LatticeIteratorLab.CircularSweep(max_sweeps=1),
         solver=TensorLinearSolveLab.CholeskySolve(), regularization=rule)
     initial = rand(PeriodicMPS, ComplexF64, 4, 2, 1)
-    @test_throws ArgumentError PMPSLab.initialize_split(zero_target, initial, algorithm)
+    @test_throws ArgumentError AI.initialize_state(PMPSLab.SplitProblem(zero_target), algorithm; iterate=initial)
 end
 
 @testset "NNR thresholds the inserted pair bond and preserves graded spaces" begin
