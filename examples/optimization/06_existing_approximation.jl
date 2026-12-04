@@ -1,6 +1,7 @@
 # Run from PMPSLab: julia --project=. examples/optimization/06_existing_approximation.jl
 using PMPSLab: SVDInitialization
 using PMPSLab
+import AlgorithmsInterface as AI
 import LatticeIteratorLab, TensorLinearSolveLab
 using TensorKit: truncrank, domain
 using Random: seed!
@@ -29,5 +30,5 @@ inplace = inplace_result.mps
 println("Copied result preserves the input; copy_initial=false returns the input MPS itself.")
 
 # The controlled interface has the same ownership option:
-# run = PMPSLab.initialize_split(target, initial, algorithm; copy_initial=false)
+# run = AI.initialize_state(PMPSLab.SplitProblem(target), algorithm; iterate=initial, copy_initial=false)
 nothing
