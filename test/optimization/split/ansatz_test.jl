@@ -6,7 +6,7 @@ using PMPSLab: RandomInitialization, IdentityInitialization, SVDInitialization, 
         :GaugeInitialization, :SplitEnvironmentPolicy,
     ))
     @test all(name -> Base.ispublic(PMPSLab, name), (
-        :AbstractTransferPolicy, :DenseTransferPolicy, :TruncatedTransferPolicy,
+        :DenseTransferPolicy, :TruncatedTransferPolicy,
     ))
     @test SVDInitialization().trunc isa TruncationStrategy
     @test GaugeInitialization().initialization isa SVDInitialization

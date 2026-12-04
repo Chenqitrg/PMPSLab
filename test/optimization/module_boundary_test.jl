@@ -6,9 +6,9 @@ using PMPSLab: RandomInitialization, IdentityInitialization, SVDInitialization, 
         @test Base.ispublic(PMPSLab, name)
         @test !Base.isexported(PMPSLab, name)
     end
-    for name in (:AbstractInitialization,
-                 :AbstractStoppingCriterion, :check_convergence,
-                 :SplitState, :initialize_split,
+    for name in (:SplitProblem,
+                 :SplitSnapshot, :check_convergence,
+                 :SplitState, :restore_split,
                  :SplitProgress)
         @test Base.ispublic(PMPSLab, name)
         @test !Base.isexported(PMPSLab, name)

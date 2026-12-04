@@ -1,130 +1,118 @@
-using PMPSLab: RandomInitialization, IdentityInitialization, SVDInitialization, GaugeInitialization, SplitEnvironmentPolicy, NuclearNorm, NoStopping, CostTolerance, CostConvergence
-using TensorLinearSolveLab
-using ExperimentLab: @config, configtree
-using Configurations: to_dict, from_dict
-using TensorKit: MatrixAlgebraKit
+using PMPSLab: GaugeInitialization, NuclearNorm, CostConvergence
+using JLD2
 
-@testset "split configuration interchange" begin
-    original = ALSSplit(; initialization=GaugeInitialization(), solver=CholeskySolve(),
-                        sweep=CircularSweep(; max_sweeps=4))
-    for mode in (:full, :compact)
-        @test isequal(include_string(@__MODULE__, "@config " * repr(configtree(original; mode))), original)
-        @test isequal(from_dict(typeof(original), to_dict(original; include_defaults=(mode === :full))), original)
-    end
+struct DirectInitialization <: PMPSLab.AbstractInitialization end
+
+struct IdentityGauge <: PMPSLab.AbstractGaugeFix end
+PMPSLab.gaugefix!(mps::PeriodicMPS, ::IdentityGauge)::PeriodicMPS = mps
+
+# A split algorithm can use the public convenience entry point without adopting
+# ALSSplit's numerical state or its cache layout.
+struct InitialGuessSplit <: PMPSLab.AbstractSplit end
+function AI.solve(problem::PMPSLab.SplitProblem, ::InitialGuessSplit;
+        iterate::Union{Nothing,PeriodicMPS}=nothing, copy_initial::Bool=true,
+    )::NamedTuple{(:mps,:progress)}
+    mps = isnothing(iterate) ? initial_approximation(problem.target, DirectInitialization()) :
+        (copy_initial ? deepcopy(iterate) : iterate)
+    return (mps=mps, progress=PMPSLab.SplitProgress())
 end
 
-@testset "Every owned configuration has an external name" begin
-    packages = (PMPSLab, LatticeIteratorLab, TensorLinearSolveLab)
-    registry = ExperimentLab.config_registry(ALSSplit)
-    registered = Set(keys(registry.names))
-    owned = Set{Type}()
-    for package in packages, name in names(package; all=true)
-        isdefined(package, name) || continue
-        type = getfield(package, name)
-        type isa Type && type <: ExperimentLab.AbstractAlgorithmConfig || continue
-        isabstracttype(type) && continue
-        parentmodule(type) === package || continue
-        push!(owned, type)
-    end
-    @test owned == registered
-
-    # Every branch, including empty strategies, is identified without reading
-    # the large Julia config_type string stored alongside the JSON document.
-    algorithm = ALSSplit(initialization=GaugeInitialization(),
-        sweep=ZigzagSweep(max_sweeps=3), solver=LDLTSolve(),
-        environments=SplitEnvironmentPolicy(mixed=TruncatedTransferPolicy()),
-        regularization=NuclearNorm(), stopping=CostConvergence())
-    function check_config_nodes(config, document)
-        @test document["type"] == string(parentmodule(typeof(config)), ".", nameof(typeof(config)))
-        for field in fieldnames(typeof(config))
-            value = getfield(config, field)
-            value isa ExperimentLab.AbstractAlgorithmConfig || continue
-            check_config_nodes(value, document["parameters"][string(field)])
-        end
-    end
-    check_config_nodes(algorithm, ExperimentLab.config_record(registry, algorithm))
-    samples = (algorithm, RandomInitialization(virtual_spaces=[ℂ^2, ℂ^3]),
-        IdentityInitialization(virtual_spaces=[ℂ^2, ℂ^3]), SVDInitialization(),
-        NoStopping(), CostTolerance(atol=1e-8, rtol=1e-6), CostConvergence(), PMPSLab.NoRegularization())
-    for config in samples
-        io = IOBuffer()
-        ExperimentLab.writeconfig(io, config)
-        @test occursin("\"type\":\"PMPSLab.$(nameof(typeof(config)))\"", String(take!(io)))
-    end
-    for defaults in (true, false)
-        io = IOBuffer()
-        ExperimentLab.writeconfig(io, algorithm; include_defaults=defaults)
-        @test isequal(ExperimentLab.readconfig(seekstart(io), typeof(algorithm)), algorithm)
-    end
-    # Inference is possible when the children are named configurations; opaque
-    # external fields such as truncation policies need the concrete owner type.
-    environments = SplitEnvironmentPolicy()
-    io = IOBuffer()
-    ExperimentLab.writeconfig(io, environments)
-    @test ExperimentLab.readconfig(seekstart(io), registry) == environments
+function PMPSLab.initial_approximation(target::PeriodicMPS, ::DirectInitialization)::PeriodicMPS
+    return PMPSLab.initial_approximation(target, PMPSLab.SVDInitialization())
 end
 
-@testset "concrete loading preserves split validation" begin
-    original = ALSSplit(sweep=CircularSweep(max_sweeps=2), solver=CholeskySolve())
-    fields = to_dict(original)
-    fields["error_measure"] = "invalid"
-    @test_throws ArgumentError from_dict(typeof(original), fields)
-    @test_throws ArgumentError ALSSplit(sweep=original.sweep, solver=original.solver, error_measure=:invalid)
+@testset "Domain initialization strategies use the native A.I. lifecycle" begin
+    target = rand(PeriodicMPS, ComplexF64, 2, (2, 2), 1)
+    problem = PMPSLab.SplitProblem(target)
+    algorithm = ALSSplit(initialization=DirectInitialization(),
+        sweep=CircularSweep(max_sweeps=1), solver=CholeskySolve())
+    state = @inferred AI.initialize_state(problem, algorithm)
+    @test state.iteration == 0
+    @test dense(state.iterate) ≈ dense(target)
+    AI.increment!(state)
+    AI.step!(problem, algorithm, state)
+    @test state.progress.completed_updates == 1
+    @test AI.solve_loop!(problem, algorithm, state) === state
+    @test state.iteration == state.progress.completed_updates == 4
+    @test dense(AI.finalize_state!(problem, algorithm, state).mps) ≈ dense(target)
 end
 
-@testset "Nested NNR configuration uses the existing tree and JSON interfaces" begin
-    algorithm = ALSSplit(sweep=CircularSweep(max_sweeps=4), solver=CholeskySolve(),
-        regularization=NuclearNorm(schedule=PMPSLab.GeometricDecay(initial=0.02, factor=0.7, minimum=1e-6)))
-    tree = configtree(algorithm)
-    @test isequal(include_string(@__MODULE__, "@config " * repr(tree)), algorithm)
-    modified = @set algorithm.regularization.schedule.factor = 0.6
-    @test modified.regularization.schedule.factor == 0.6
-    @test algorithm.regularization.schedule.factor == 0.7
-    io = IOBuffer()
-    ExperimentLab.writeconfig(io, algorithm)
-    seekstart(io)
-    @test ExperimentLab.readconfig(io, typeof(algorithm)) == algorithm
+@testset "Domain families constrain roles and support independent implementations" begin
+    target = rand(PeriodicMPS, ComplexF64, 2, (2, 2), 1)
+    initialization = GaugeInitialization(initialization=DirectInitialization(), gauge_fix=IdentityGauge())
+    @test dense(initial_approximation(target, initialization)) ≈ dense(target)
+    initial = split(target, InitialGuessSplit()).mps
+    @test dense(initial) ≈ dense(target)
+    @test split(target, initial, InitialGuessSplit(); copy_initial=false).mps === initial
+    @test_throws MethodError PMPSLab.SplitEnvironmentPolicy(normal=DirectInitialization())
+    @test_throws MethodError GaugeInitialization(gauge_fix=DirectInitialization())
+    @test_throws TypeError ALSSplit(initialization=PMPSLab.DenseTransferPolicy(),
+        sweep=CircularSweep(max_sweeps=1), solver=CholeskySolve())
+    @test_throws TypeError ALSSplit(regularization=DirectInitialization(),
+        sweep=CircularSweep(max_sweeps=1), solver=CholeskySolve())
 end
 
-@testset "Regularization JSON identifies each configuration node" begin
-    none = PMPSLab.NoRegularization()
-    rule = NuclearNorm(schedule=PMPSLab.GeometricDecay(initial=0.01, factor=0.95))
-    registry = ExperimentLab.config_registry(typeof(rule))
-    expected = Dict("type" => "PMPSLab.NuclearNorm", "parameters" => Dict("schedule" => Dict(
-        "type" => "PMPSLab.GeometricDecay", "parameters" => Dict("initial" => 0.01,
-        "factor" => 0.95, "minimum" => 1e-7))))
-    @test fieldnames(typeof(none)) == ()
-    @test fieldnames(typeof(rule.schedule)) == (:initial, :factor, :minimum)
-    @test ExperimentLab.config_record(registry, none) ==
-        Dict("type" => "PMPSLab.NoRegularization", "parameters" => Dict())
-    @test ExperimentLab.config_record(registry, rule) == expected
-    for config in (none, rule)
-        io = IOBuffer()
-        ExperimentLab.writeconfig(io, config)
-        text = String(take!(io))
-        @test ExperimentLab.readconfig(IOBuffer(text), typeof(config)) == config
-        @test ExperimentLab.readconfig(IOBuffer(text), registry) == config
-        for mode in (:full, :compact)
-            tree = configtree(config; mode)
-            @test !occursin("type:", tree)
-            @test isequal(include_string(@__MODULE__, "@config " * repr(tree)), config)
-        end
-    end
-    changed = @set rule.schedule.factor = 0.8
-    @test changed.schedule.factor == 0.8
-    @test rule.schedule.factor == 0.95
-    @test_throws ArgumentError (@set rule.schedule.factor = 1.1)
-    @test_throws ArgumentError (@set rule.schedule.initial = -1.0)
-    @test ExperimentLab.config_record(registry, changed)["parameters"]["schedule"]["type"] ==
-        "PMPSLab.GeometricDecay"
-    @test sprint(show, none; context=:compact=>true) == "NoRegularization()"
+@testset "Execution and restart use the explicitly supplied algorithm" begin
+    target = rand(PeriodicMPS, ComplexF64, 2, (2, 2), 1)
+    problem = PMPSLab.SplitProblem(target)
+    algorithm = ALSSplit(sweep=CircularSweep(max_sweeps=1), solver=CholeskySolve())
+    state = AI.initialize_state(problem, algorithm)
+    exact = @set algorithm.error_measure = :exact
+    saved = PMPSLab.snapshot(state)
+    AI.solve_loop!(problem, exact, state)
+    @test !isnothing(state.progress.exact_error)
+    resumed = AI.solve(problem, exact; snapshot=saved)
+    @test resumed.progress.completed_updates == 4
+    @test resumed.progress.exact_error ≈ state.progress.exact_error atol=1e-12
+    @test dense(resumed.mps) ≈ dense(state.iterate)
+end
 
-    algorithm = ALSSplit(sweep=CircularSweep(max_sweeps=2), solver=CholeskySolve(),
-        regularization=rule)
-    mktempdir() do path
-        store = ExperimentLab.DataStore(path)
-        ref = ExperimentLab.record_algorithm!(store, algorithm)
-        @test ExperimentLab.info(store, ref)["config"]["parameters"]["regularization"] == expected
-        @test ExperimentLab.load_algorithm(store, ref) == algorithm
-    end
+@testset "Nested algorithms support typed A.I. collections and storage" begin
+    algorithms = AI.Algorithm[
+        PMPSLab.ProjectorGaugeFix(), PMPSLab.GaugeInitialization(),
+        PMPSLab.DenseTransferPolicy(), PMPSLab.NuclearNorm(), PMPSLab.GeometricDecay(),
+    ]
+    mktempdir(function check_algorithm_storage(path::String)::Nothing
+        file = joinpath(path, "algorithms.jld2")
+        jldsave(file; algorithms)
+        restored = load(file, "algorithms")
+        @test eltype(restored) === AI.Algorithm
+        @test typeof.(restored) == typeof.(algorithms)
+        @test restored[5].factor == algorithms[5].factor
+        return nothing
+    end)
+end
+
+@testset "Keyword constructors preserve nested algorithms and validation" begin
+    original = ALSSplit(initialization=GaugeInitialization(), solver=CholeskySolve(),
+        sweep=CircularSweep(max_sweeps=4), regularization=NuclearNorm(),
+        stopping_criterion=CostConvergence())
+    rebuilt = typeof(original)(;
+        initialization=deepcopy(original.initialization), solver=original.solver,
+        sweep=original.sweep, regularization=original.regularization,
+        stopping_criterion=original.stopping_criterion,
+    )
+    @test rebuilt.sweep.max_sweeps == original.sweep.max_sweeps
+    @test rebuilt.regularization.schedule.factor == original.regularization.schedule.factor
+    @test_throws UndefKeywordError ALSSplit()
+    @test_throws ArgumentError ALSSplit(; sweep=original.sweep, solver=original.solver,
+        error_measure=:invalid)
+    changed = @set original.regularization.schedule.factor = 0.6
+    @test changed.regularization.schedule.factor == 0.6
+    @test original.regularization.schedule.factor == 0.8
+    @test_throws ArgumentError (@set original.regularization.schedule.factor = 1.1)
+end
+
+@testset "Native A.I. criteria survive Julia configuration storage" begin
+    original = ALSSplit(sweep=CircularSweep(max_sweeps=4), solver=CholeskySolve(),
+        stopping_criterion=AI.StopWhenAny(CostConvergence(), AI.StopAfterIteration(12)))
+    mktempdir(function check_storage(path::String)::Nothing
+        file = joinpath(path, "algorithm.jld2")
+        jldsave(file; algorithm=original)
+        restored = load(file, "algorithm")
+        @test typeof(restored) === typeof(original)
+        @test restored.sweep.max_sweeps == original.sweep.max_sweeps
+        @test restored.stopping_criterion.criteria[2].max_iterations == 12
+        return nothing
+    end)
 end
