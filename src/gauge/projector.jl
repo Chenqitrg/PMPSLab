@@ -1,8 +1,9 @@
+"""Gauge-fixing algorithm implementing gaugefix!(mps, algorithm); projector construction is optional."""
+abstract type AbstractGaugeFix <: AI.Algorithm end
+
 # ------------------------------------------------------------------------------
 # Projector-based periodic gauge fixing
 # ------------------------------------------------------------------------------
-
-abstract type AbstractGaugeFix <: AbstractAlgorithmConfig end
 
 """
     ProjectorGaugeFix(;
@@ -15,7 +16,7 @@ abstract type AbstractGaugeFix <: AbstractAlgorithmConfig end
 Configure periodic left/right canonicalization and the truncation used to
 construct the resulting bond projectors.
 """
-@option struct ProjectorGaugeFix{
+Base.@kwdef struct ProjectorGaugeFix{
         T<:TruncationStrategy, O
     } <: AbstractGaugeFix
     tol::Float64 = 1e-12

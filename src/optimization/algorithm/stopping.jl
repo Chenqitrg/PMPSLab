@@ -1,18 +1,10 @@
 """
-    AbstractStoppingCriterion
-
-Base type for optional algorithm stopping criteria.
-Concrete criteria implement [`check_convergence`](@ref) at completed sweep boundaries.
-"""
-abstract type AbstractStoppingCriterion <: ExperimentLab.AbstractAlgorithmConfig end
-
-"""
     NoStopping()
 
 Disable convergence-based early stopping and run the configured sweep to
 completion.
 """
-Configurations.@option struct NoStopping <: AbstractStoppingCriterion end
+Base.@kwdef struct NoStopping <: AI.StoppingCriterion end
 
 """
     CostTolerance(; atol, rtol, min_sweeps=2)
@@ -21,12 +13,12 @@ Stop at a complete sweep boundary once both the absolute cost and its relative
 change from the preceding sweep satisfy their tolerances. The criterion is
 evaluated only after at least `min_sweeps` complete sweeps.
 """
-Configurations.@option struct CostTolerance <: AbstractStoppingCriterion
+Base.@kwdef struct CostTolerance <: AI.StoppingCriterion
     atol::Float64
     rtol::Float64
     min_sweeps::Int = 2
 
-    function CostTolerance(atol::Real, rtol::Real, min_sweeps::Integer)
+    function CostTolerance(atol::Real, rtol::Real, min_sweeps::Integer)::CostTolerance
         absolute_tolerance = Float64(atol)
         relative_tolerance = Float64(rtol)
         minimum_sweeps = Int(min_sweeps)
@@ -53,7 +45,7 @@ Stop after the cost at complete sweep boundaries remains approximately
 unchanged for `consecutive_sweeps` comparisons. At least `min_sweeps` complete
 sweeps are always performed.
 """
-Configurations.@option struct CostConvergence <: AbstractStoppingCriterion
+Base.@kwdef struct CostConvergence <: AI.StoppingCriterion
     atol::Float64 = 0.0
     rtol::Float64 = 1e-8
     min_sweeps::Int = 2
@@ -64,7 +56,7 @@ Configurations.@option struct CostConvergence <: AbstractStoppingCriterion
             rtol::Real,
             min_sweeps::Integer,
             consecutive_sweeps::Integer,
-        )
+        )::CostConvergence
         absolute_tolerance = Float64(atol)
         relative_tolerance = Float64(rtol)
         minimum_sweeps = Int(min_sweeps)
