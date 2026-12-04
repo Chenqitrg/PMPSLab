@@ -106,147 +106,81 @@ transfer_at(
         approximation[2site - 1], approximation[2site], target[site], trunc
     )
 
-function PeriodicTransferMatrix(bra::PeriodicMPS, ket::PeriodicMPS)
-    N = _transfer_period_length(bra, ket)
-    matrices = [transfer_at(bra, ket, site) for site in 1:N]
-    return PeriodicTransferMatrix(MPSKit.PeriodicVector(matrices))
-end
-
-PeriodicTransferMatrix(mps::PeriodicMPS) = PeriodicTransferMatrix(mps, mps)
-
 function PeriodicTransferMatrix(
-        bra::PeriodicMPS,
-        ket::PeriodicMPS,
-        trunc::MPSKit.TruncationStrategy,
-    )
+        bra::PeriodicMPS, ket::PeriodicMPS,
+        policy::Union{AbstractTransferPolicy,MPSKit.TruncationStrategy}=DenseTransferPolicy(),
+    )::PeriodicTransferMatrix
     N = _transfer_period_length(bra, ket)
-    matrices = [
-        transfer_at(bra, ket, site, trunc) for site in 1:N
-    ]
+    matrices = [transfer_at(bra, ket, site, policy) for site in 1:N]
     return PeriodicTransferMatrix(MPSKit.PeriodicVector(matrices))
 end
 
-PeriodicTransferMatrix(mps::PeriodicMPS, trunc::MPSKit.TruncationStrategy) =
-    PeriodicTransferMatrix(mps, mps, trunc)
+PeriodicTransferMatrix(mps::PeriodicMPS,
+    policy::Union{AbstractTransferPolicy,MPSKit.TruncationStrategy}=DenseTransferPolicy(),
+)::PeriodicTransferMatrix = PeriodicTransferMatrix(mps, mps, policy)
 
 """
-    build_transfer_cache(bra::PeriodicMPS, ket::PeriodicMPS)
-    build_transfer_cache(bra::PeriodicMPS, ket::PeriodicMPS, trunc)
+    build_transfer_cache(bra::PeriodicMPS, ket::PeriodicMPS, [policy])
+    build_transfer_cache(mps::PeriodicMPS, [policy])
 
-Build a transfer-product cache from periodic MPS inputs. This PMPS-specific
-adapter delegates generated transfer factors to `PeriodicProductsLab.build_cache`. No
-`PeriodicTransferMatrix` or separate period-sized element collection is created.
+Build a transfer-product cache using `PeriodicProductsLab.build_cache(N, getter)`.
+No separate period-sized element collection is created. `policy` accepts a
+transfer policy or a truncation strategy and defaults to `DenseTransferPolicy()`.
+Custom policies implement only `transfer_at(bra, ket, site, policy)`.
 """
-function build_transfer_cache(bra::PeriodicMPS, ket::PeriodicMPS)
-    N = _transfer_period_length(bra, ket)
-    product_element_at(site::Int) = transfer_at(bra, ket, site)
-    return PeriodicProductsLab.build_cache(N, product_element_at)
-end
-
-build_transfer_cache(mps::PeriodicMPS) = build_transfer_cache(mps, mps)
-
 function build_transfer_cache(
-        bra::PeriodicMPS,
-        ket::PeriodicMPS,
-        trunc::MPSKit.TruncationStrategy,
-    )
+        bra::PeriodicMPS, ket::PeriodicMPS,
+        policy::Union{AbstractTransferPolicy,MPSKit.TruncationStrategy}=DenseTransferPolicy(),
+    )::PeriodicProductsLab.PeriodicCache
     N = _transfer_period_length(bra, ket)
-    product_element_at(site::Int) = transfer_at(bra, ket, site, trunc)
+    product_element_at(site::Int)::MPSKit.AbstractTransferMatrix = transfer_at(bra, ket, site, policy)
     return PeriodicProductsLab.build_cache(N, product_element_at)
 end
 
-build_transfer_cache(mps::PeriodicMPS, trunc::MPSKit.TruncationStrategy) =
-    build_transfer_cache(mps, mps, trunc)
+build_transfer_cache(mps::PeriodicMPS,
+    policy::Union{AbstractTransferPolicy,MPSKit.TruncationStrategy}=DenseTransferPolicy(),
+)::PeriodicProductsLab.PeriodicCache = build_transfer_cache(mps, mps, policy)
+
+function _rebuild_transfer_cache!(
+        rebuild!::F, cache::PeriodicProductsLab.PeriodicCache,
+        bra::PeriodicMPS, ket::PeriodicMPS,
+        policy::Union{AbstractTransferPolicy,MPSKit.TruncationStrategy},
+    )::PeriodicProductsLab.PeriodicCache where {F}
+    N = _transfer_period_length(bra, ket)
+    N == length(cache) || throw(DimensionMismatch(
+        "cache has $(length(cache)) sites but transfer product has $N"
+    ))
+    product_element_at(site::Int)::MPSKit.AbstractTransferMatrix = transfer_at(bra, ket, site, policy)
+    return rebuild!(cache, product_element_at)
+end
 
 """
-    rebuild_left_transfer_cache!(cache, bra::PeriodicMPS, ket::PeriodicMPS)
-    rebuild_right_transfer_cache!(cache, bra::PeriodicMPS, ket::PeriodicMPS)
-    rebuild_left_transfer_cache!(cache, bra::PeriodicMPS, ket::PeriodicMPS, trunc)
-    rebuild_right_transfer_cache!(cache, bra::PeriodicMPS, ket::PeriodicMPS, trunc)
-    rebuild_transfer_cache!(cache, bra::PeriodicMPS, ket::PeriodicMPS)
-    rebuild_transfer_cache!(cache, bra::PeriodicMPS, ket::PeriodicMPS, trunc)
+    rebuild_left_transfer_cache!(cache, bra, ket, [policy])
+    rebuild_right_transfer_cache!(cache, bra, ket, [policy])
+    rebuild_transfer_cache!(cache, bra, ket, [policy])
 
-Repair invalid transfer products from current periodic MPS inputs. These
-PMPS-specific adapters repair one or both cache directions using generated
-transfer elements, reusing valid prefixes and suffixes without materializing a
-[`PeriodicTransferMatrix`](@ref). Report every changed transfer site with
-`invalidate!` or `advance!` first. If the transfer policy changes, all affected
-sites must also be invalidated, or a new cache must be built.
+Repair one or both cache directions using generated transfer factors. Valid
+prefixes and suffixes are reused without materializing a `PeriodicTransferMatrix`.
+Report changed sites with `invalidate!` or `advance!` first. Changing a policy
+requires invalidating all affected sites, or building a new compatible cache.
 """
-function rebuild_left_transfer_cache!(
-        cache::PeriodicProductsLab.PeriodicCache,
-        bra::PeriodicMPS,
-        ket::PeriodicMPS,
-    )
-    N = _transfer_period_length(bra, ket)
-    N == length(cache) || throw(DimensionMismatch(
-        "cache has $(length(cache)) sites but transfer product has $N"
-    ))
-    product_element_at(site::Int) = transfer_at(bra, ket, site)
-    return PeriodicProductsLab.rebuild_left!(cache, product_element_at)
-end
+rebuild_left_transfer_cache!(cache::PeriodicProductsLab.PeriodicCache,
+    bra::PeriodicMPS, ket::PeriodicMPS,
+    policy::Union{AbstractTransferPolicy,MPSKit.TruncationStrategy}=DenseTransferPolicy(),
+)::PeriodicProductsLab.PeriodicCache =
+    _rebuild_transfer_cache!(PeriodicProductsLab.rebuild_left!, cache, bra, ket, policy)
 
-function rebuild_right_transfer_cache!(
-        cache::PeriodicProductsLab.PeriodicCache,
-        bra::PeriodicMPS,
-        ket::PeriodicMPS,
-    )
-    N = _transfer_period_length(bra, ket)
-    N == length(cache) || throw(DimensionMismatch(
-        "cache has $(length(cache)) sites but transfer product has $N"
-    ))
-    product_element_at(site::Int) = transfer_at(bra, ket, site)
-    return PeriodicProductsLab.rebuild_right!(cache, product_element_at)
-end
+rebuild_right_transfer_cache!(cache::PeriodicProductsLab.PeriodicCache,
+    bra::PeriodicMPS, ket::PeriodicMPS,
+    policy::Union{AbstractTransferPolicy,MPSKit.TruncationStrategy}=DenseTransferPolicy(),
+)::PeriodicProductsLab.PeriodicCache =
+    _rebuild_transfer_cache!(PeriodicProductsLab.rebuild_right!, cache, bra, ket, policy)
 
-function rebuild_left_transfer_cache!(
-        cache::PeriodicProductsLab.PeriodicCache,
-        bra::PeriodicMPS,
-        ket::PeriodicMPS,
-        trunc::MPSKit.TruncationStrategy,
-    )
-    N = _transfer_period_length(bra, ket)
-    N == length(cache) || throw(DimensionMismatch(
-        "cache has $(length(cache)) sites but transfer product has $N"
-    ))
-    product_element_at(site::Int) = transfer_at(bra, ket, site, trunc)
-    return PeriodicProductsLab.rebuild_left!(cache, product_element_at)
-end
-
-function rebuild_right_transfer_cache!(
-        cache::PeriodicProductsLab.PeriodicCache,
-        bra::PeriodicMPS,
-        ket::PeriodicMPS,
-        trunc::MPSKit.TruncationStrategy,
-    )
-    N = _transfer_period_length(bra, ket)
-    N == length(cache) || throw(DimensionMismatch(
-        "cache has $(length(cache)) sites but transfer product has $N"
-    ))
-    product_element_at(site::Int) = transfer_at(bra, ket, site, trunc)
-    return PeriodicProductsLab.rebuild_right!(cache, product_element_at)
-end
-
-function rebuild_transfer_cache!(
-        cache::PeriodicProductsLab.PeriodicCache,
-        bra::PeriodicMPS,
-        ket::PeriodicMPS,
-    )
-    rebuild_left_transfer_cache!(cache, bra, ket)
-    rebuild_right_transfer_cache!(cache, bra, ket)
-    return cache
-end
-
-function rebuild_transfer_cache!(
-        cache::PeriodicProductsLab.PeriodicCache,
-        bra::PeriodicMPS,
-        ket::PeriodicMPS,
-        trunc::MPSKit.TruncationStrategy,
-    )
-    rebuild_left_transfer_cache!(cache, bra, ket, trunc)
-    rebuild_right_transfer_cache!(cache, bra, ket, trunc)
-    return cache
-end
+rebuild_transfer_cache!(cache::PeriodicProductsLab.PeriodicCache,
+    bra::PeriodicMPS, ket::PeriodicMPS,
+    policy::Union{AbstractTransferPolicy,MPSKit.TruncationStrategy}=DenseTransferPolicy(),
+)::PeriodicProductsLab.PeriodicCache =
+    _rebuild_transfer_cache!(PeriodicProductsLab.rebuild!, cache, bra, ket, policy)
 
 # Full-period product E₁ * E₂ * ... * E_N
 Base.:*(ptm::PeriodicTransferMatrix) = PeriodicProductsLab.range_product(ptm, eachindex(ptm))
@@ -254,38 +188,27 @@ Base.:*(ptm::PeriodicTransferMatrix) = PeriodicProductsLab.range_product(ptm, ea
 expectation(ptm::PeriodicTransferMatrix) = LinearAlgebra.tr(TensorKit.TensorMap(*(ptm)))
 
 """
-    expectation(bra::PeriodicMPS, ket::PeriodicMPS)
-    expectation(bra::PeriodicMPS, ket::PeriodicMPS, trunc)
+    expectation(bra::PeriodicMPS, ket::PeriodicMPS, [policy])
+    expectation(mps::PeriodicMPS, [policy])
 
 Contract transfer elements one site at a time without materializing a
-[`PeriodicTransferMatrix`](@ref). Each site transfer is constructed exactly once.
+`PeriodicTransferMatrix`. Each site transfer is constructed exactly once.
+`policy` accepts a transfer policy or a truncation strategy; the default is dense.
 """
-function expectation(bra::PeriodicMPS, ket::PeriodicMPS)
-    N = _transfer_period_length(bra, ket)
-    product = transfer_at(bra, ket, 1)
-    for site in 2:N
-        product = product * transfer_at(bra, ket, site)
-    end
-    return LinearAlgebra.tr(TensorKit.TensorMap(product))
-end
-
-expectation(mps::PeriodicMPS) = expectation(mps, mps)
-
 function expectation(
-        bra::PeriodicMPS,
-        ket::PeriodicMPS,
-        trunc::MPSKit.TruncationStrategy,
-    )
+        bra::PeriodicMPS, ket::PeriodicMPS,
+        policy::Union{AbstractTransferPolicy,MPSKit.TruncationStrategy}=DenseTransferPolicy(),
+    )::Number
     N = _transfer_period_length(bra, ket)
-    product = transfer_at(bra, ket, 1, trunc)
+    product = transfer_at(bra, ket, 1, policy)
     for site in 2:N
-        product = product * transfer_at(bra, ket, site, trunc)
+        product = product * transfer_at(bra, ket, site, policy)
     end
     return LinearAlgebra.tr(TensorKit.TensorMap(product))
 end
 
-expectation(mps::PeriodicMPS, trunc::MPSKit.TruncationStrategy) =
-    expectation(mps, mps, trunc)
+expectation(mps::PeriodicMPS,
+    policy::Union{AbstractTransferPolicy,MPSKit.TruncationStrategy}=DenseTransferPolicy(),
+)::Number = expectation(mps, mps, policy)
 
-TensorKit.dot(bra::PeriodicMPS, ket::PeriodicMPS) =
-    expectation(bra, ket)
+TensorKit.dot(bra::PeriodicMPS, ket::PeriodicMPS)::Number = expectation(bra, ket)
