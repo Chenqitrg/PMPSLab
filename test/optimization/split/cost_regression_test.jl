@@ -10,9 +10,9 @@ TensorLinearSolveLab.rdiv(::IncompleteSolve, initial, normal, rhs) = initial
     Random.seed!(415)
     target = rand(PeriodicMPS, ComplexF64, 2, (2, 2), 2)
     approximation = rand(PeriodicMPS, ComplexF64, 4, 2, 1)
-    ctx = test_split_state(target, approximation; solver=IncompleteSolve())
+    algorithm, ctx = test_split_state(target, approximation; solver=IncompleteSolve())
     state = LatticeIteratorLab.SweepState{LatticeIteratorLab.Forward}(1, 0)
-    tensor, cost = PMPSLab._solve_local_update(ctx, state)
+    tensor, cost = PMPSLab._solve_local_update(algorithm, ctx, state)
     candidate = deepcopy(approximation)
     candidate[1] = tensor
     @test cost ≈ norm(dense(target) - dense(candidate))^2
