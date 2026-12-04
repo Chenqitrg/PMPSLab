@@ -54,4 +54,4 @@ The examples compare small dense states directly through PMPSLab and TensorKit.
 They do not require PMPSLab, optimization, or execution APIs.
 
 [07_configuration_tree.jl](07_configuration_tree.jl) separately demonstrates the
-new tree constructor and structured-data round trip for projector settings.
+ordinary keyword construction and A.I.-owned display of projector settings.

@@ -78,22 +78,51 @@ record. It can reuse a file even when the calculation implementation changes.
 Do not make it the default for repeated experiments. No package migration or
 deletion has been performed during this evaluation.
 
-## Adopted: Configurations.jl
+## PMPS configuration: Base.@kwdef
 
-AlgorithmConfigLab now uses Configurations 0.17.6 directly for `@option`, defaults,
-and dictionary conversion. The custom constructor registry and JSON schema were
-removed. Graphical `@config` input/display remains in AlgorithmConfigLab, while
-Accessors still owns updates. JSON reads now take a concrete configuration type:
-`readconfig(path, typeof(settings))`. No old-format compatibility is provided.
+PMPSLab defines its configuration structs with `Base.@kwdef`. Keyword constructors
+provide defaults and infer type parameters; checked inner constructors validate
+stopping criteria, decay schedules and split options. Accessors still owns updates.
+PMPS uses Julia's default equality and hashing. There is no configuration-key
+protocol or equality check binding an algorithm to a workspace or snapshot.
+Applications choose their own experiment identifiers and cache keys.
 
-Configuration source and extensions decreased from 972 to 576 lines. The six
-scientific/update packages now define options directly and no longer maintain
-duplicate registration/default tables. Storage examples use plain configuration
-metadata while native Julia restoration remains unchanged.
+This replaces PMPSLab's earlier use of `Configurations.@option`. PMPS no longer
+depends directly on Configurations or defines dictionary-conversion hooks. Its
+experiment examples use caller-owned JSON parameter schemas and ordinary keyword
+constructors; JLD2 preserves complete Julia algorithms and numerical checkpoints.
+See `examples/optimization/12_configuration_json.jl` for the JSON boundary.
 
-Configuration ownership has since moved into `ExperimentLab/src/config/`, with
-all domain callers updated. AlgorithmConfigLab is retired. Configurations.jl and
-Accessors remain the upstream providers; MatrixAlgebraKit support stays optional.
+LatticeIteratorLab and TensorLinearSolveLab also use `Base.@kwdef` and inherit
+`AI.Algorithm` through their domain families. They no longer depend on Configurations
+or ExperimentLab, or provide configuration registries and custom policy display.
+A.I. owns algorithm display, including tree display when available upstream.
+
+## PMPS execution: domain families and AlgorithmsInterface protocols
+
+Domain families for split algorithms, initialization, gauge fixing, transfer
+policies and regularization inherit `AI.Algorithm`. Their documented operations
+provide meaningful extension boundaries. `SplitState` directly inherits `AI.State`,
+and stopping criteria directly inherit `AI.StoppingCriterion`.
+`AI.initialize_state`, `AI.increment!` and `AI.solve_loop!` retain the native lifecycle.
+States and snapshots contain numerical data rather than algorithm configurations;
+execution and restoration receive the algorithm explicitly. No generic configuration
+equality or hashing is added. See [regularization](optimization/regularization.md)
+for required numerical methods and optional reporting methods.
+
+## PMPS transfer adapters and truncation
+
+PMPS transfer policies implement `transfer_at(bra, ket, site, policy)`.
+The common adapters pass generated factors to `PeriodicProductsLab` for cache
+construction and repair; valid cache segments stay untouched. `expectation`
+uses a separate sequential product so each site factor is generated only once.
+
+`combine_truncation` remains local pending upstream canonicalization in
+MatrixAlgebraKit. Version 0.6.9 flattens intersections and removes `NoTruncation`,
+but does not deduplicate repeated policies or reduce compatible rank/error
+policies. Replace this helper only after those rules are available upstream and
+repeated transfer multiplication is checked for numerical and compilation cost.
+No upstream dependency or package version is changed by this simplification.
 
 ## Deferred candidates
 
