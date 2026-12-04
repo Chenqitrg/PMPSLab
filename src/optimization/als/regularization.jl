@@ -4,8 +4,9 @@ struct NuclearNormState{T<:AbstractTensorMap}
     dual::Vector{T}
 end
 
-_initialize_regularization(::NoRegularization, mps::PeriodicMPS, squared_norm::Number) = nothing
-function _initialize_regularization(::NuclearNorm, mps::PeriodicMPS, squared_norm::Number)
+"""Allocate policy-specific numerical buffers; these must not retain the algorithm."""
+initialize_regularization(::NoRegularization, mps::PeriodicMPS, squared_norm::Number)::Nothing = nothing
+function initialize_regularization(::NuclearNorm, mps::PeriodicMPS, squared_norm::Number)::NuclearNormState
     _validate_nnr_norm(squared_norm)
     return NuclearNormState([zero(t) for t in mps], [zero(t) for t in mps])
 end
@@ -16,48 +17,54 @@ function _validate_nnr_norm(squared_norm::Number)
     return nothing
 end
 
-_cost_scale(state::SplitState) =
-    state.algorithm.regularization isa NuclearNorm ? real(state.target_squared_norm) : 1.0
+"""Positive divisor for reported reconstruction errors; defaults to original tensor units."""
+regularization_scale(::AbstractRegularization, ::SplitState)::Float64 = 1.0
+regularization_scale(::NuclearNorm, state::SplitState)::Real = real(state.target_squared_norm)
+
+"""Optional scalar penalty reported in progress; defaults to nothing."""
+regularization_penalty(::AbstractRegularization, ::SplitState)::Nothing = nothing
 
 # Normalized target A/s^2 and approximation B/s, where C=<A|A> and s=C^(1/(2n)).
 # Scaling the local equation is equivalent and avoids copying the whole target.
-function _site_scale(state::SplitState)
+function _site_scale(state::SplitState)::Real
     C = real(state.target_squared_norm)
-    return C^(one(C) / (2length(state.approximation)))
+    return C^(one(C) / (2length(state.iterate)))
 end
 
 # Numerical kernels and progress use the same penalty rounded to tensor precision.
-function _penalty(state::SplitState)
-    xi = _penalty(state.algorithm.regularization, state.progress.completed_sweeps)
-    isnothing(xi) && return nothing
-    R = real(scalartype(state.approximation[1]))
+function regularization_penalty(policy::NuclearNorm, state::SplitState)::Real
+    xi = _penalty(policy, state.progress.completed_sweeps)
+    R = real(scalartype(state.iterate[1]))
     value = R(xi)
     isfinite(value) && value > 0 || throw(ArgumentError(
         "NNR penalty must be finite and positive in tensor precision $R; got $xi"))
     return value
 end
 
-function _regularized_solution(
-        ::Nothing, state::SplitState, site::Int,
+"""Solve the site equation without mutating the iterate, caches or regularization buffers."""
+function regularized_solution(
+        ::NoRegularization, ::Nothing, solver::TensorLinearSolveLab.AbstractSolve,
+        state::SplitState, site::Int,
         initial::AbstractTensorMap, environment::MPSKit.AbstractTransferMatrix,
         rhs::AbstractTensorMap,
-    )
-    return _solve_split_norm(state.algorithm.solver, initial, environment, rhs)
+    )::AbstractTensorMap
+    return _solve_split_norm(solver, initial, environment, rhs)
 end
 
-function _regularized_solution(
-        buffers::NuclearNormState, state::SplitState, site::Int,
+function regularized_solution(
+        policy::NuclearNorm, buffers::NuclearNormState, solver::TensorLinearSolveLab.AbstractSolve,
+        state::SplitState, site::Int,
         initial::AbstractTensorMap, environment::MPSKit.AbstractTransferMatrix,
         rhs::AbstractTensorMap,
-    )
+    )::AbstractTensorMap
     C = real(state.target_squared_norm)
     s = _site_scale(state)
-    xi = _penalty(state)
+    xi = regularization_penalty(policy, state)
     auxiliary = transpose(buffers.auxiliary[site], ((2,), (1, 3)))
     dual = transpose(buffers.dual[site], ((2,), (1, 3)))
     normalized_rhs = (s / C) * rhs + xi * auxiliary + dual
     normalized_solution = _solve_split_norm(
-        state.algorithm.solver, initial / s, environment, normalized_rhs;
+        solver, initial / s, environment, normalized_rhs;
         scale=s^2 / C, shift=xi,
     )
     return s * normalized_solution
@@ -80,10 +87,11 @@ function _threshold_pair_bond(tensor::AbstractTensorMap, site::Int, threshold::R
     return repartition(_soft_threshold(repartition(tensor, 1, 2), threshold), 2, 1)
 end
 
-_update_regularization!(::Nothing, state::SplitState, site::Int) = nothing
-function _update_regularization!(buffers::NuclearNormState, state::SplitState, site::Int)
-    xi = _penalty(state)
-    normalized = state.approximation[site] / _site_scale(state)
+"""Update only policy buffers after the site tensor and transfer caches have been committed."""
+update_regularization!(::NoRegularization, ::Nothing, state::SplitState, site::Int)::Nothing = nothing
+function update_regularization!(policy::NuclearNorm, buffers::NuclearNormState, state::SplitState, site::Int)::Nothing
+    xi = regularization_penalty(policy, state)
+    normalized = state.iterate[site] / _site_scale(state)
     auxiliary = _threshold_pair_bond(normalized - buffers.dual[site] / xi, site, xi)
     buffers.auxiliary[site] = auxiliary
     buffers.dual[site] += xi * (auxiliary - normalized)
