@@ -31,6 +31,14 @@ using MPSKit
     @test codomain(two_leg_sample[1])[2] == ℂ^2
     @test codomain(two_leg_sample[1])[3] == ℂ^3
     @test_throws ArgumentError rand(PeriodicMPS, ComplexF64, 3, (), 4)
+    for (dimensions, P) in ((2, ℂ^2), ((2, 3), ℂ^2 ⊗ ℂ^3))
+        by_dimensions = rand(Xoshiro(5), PeriodicMPS, ComplexF64, 3, dimensions, 2)
+        by_spaces = rand(Xoshiro(5), PeriodicMPS, ComplexF64, 3, P, ℂ^2)
+        by_vectors = rand(Xoshiro(5), PeriodicMPS, ComplexF64, fill(P, 3), fill(ℂ^2, 3))
+        @test collect(by_dimensions) == collect(by_spaces) == collect(by_vectors)
+        @test collect(one_mps(ComplexF64, 3, dimensions, 2)) ==
+              collect(one_mps(ComplexF64, fill(P, 3), fill(ℂ^2, 3)))
+    end
 end
 
 @testset "PeriodicMPS — container behaviour" begin

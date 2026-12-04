@@ -75,11 +75,6 @@ function contract_pairs(
     return PeriodicMPS(paired)
 end
 
-function pair_contraction(mps::PeriodicMPS, start_site::Integer=1)
-    Base.depwarn("use contract_pairs(mps, start_site)", :pair_contraction)
-    return contract_pairs(mps, start_site)
-end
-
 function _pair_contract(
         left::TensorMap{E,S,2,1},
         right::TensorMap{E,S,2,1},

@@ -8,15 +8,14 @@ include("dense_single_physical_leg_test.jl")
 include("contract_pairs_test.jl")
 include("dense_two_physical_legs_test.jl")
 
-@testset "datatype ownership and legacy datatype helpers" begin
+@testset "datatype ownership and retired helpers" begin
     @test parentmodule(PeriodicMPS) === PMPSLab
     @test parentmodule(ALSSplit) === PMPSLab
     @test !isdefined(PMPSLab, :start_run)
     @test !isdefined(PMPSLab, :build_cache)
-    @test dense(PMPSLab.one_mps2(ComplexF64, 2, 2, 1)) ==
-          dense(one_mps(ComplexF64, 2, (2, 2), 1))
-    state = one_mps(ComplexF64, 4, 2, 1)
-    @test dense(PMPSLab.pair_contraction(state)) == dense(contract_pairs(state))
+    @test !isdefined(PMPSLab, :one_mps2)
+    @test !isdefined(PMPSLab, :pair_contraction)
+    @test !isdefined(PMPSLab, :diff_norm)
 end
 
 include("gauge/runtests.jl")

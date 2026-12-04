@@ -1,6 +1,6 @@
 # Random and uniform periodic MPS constructors.
 
-function _check_matching_periods(P, V)
+function _check_matching_periods(P::AbstractVector, V::AbstractVector)::AbstractUnitRange
     length(P) == length(V) || throw(DimensionMismatch(
         "physical and virtual spaces must have the same length: " *
         "got $(length(P)) and $(length(V))"
@@ -8,6 +8,22 @@ function _check_matching_periods(P, V)
     isempty(P) && throw(ArgumentError("a periodic MPS must contain at least one tensor"))
     Base.require_one_based_indexing(P, V)
     return eachindex(P)
+end
+
+_physical_space(d::Integer)::ElementarySpace = ℂ^d
+function _physical_space(dimensions::Tuple{Vararg{Integer}})::Union{ElementarySpace,ProductSpace}
+    isempty(dimensions) && throw(ArgumentError("at least one physical dimension is required"))
+    return reduce(⊗, ℂ^d for d in dimensions)
+end
+
+function _mps_from_spaces(
+        make_tensor::F,
+        P::AbstractVector{<:Union{ElementarySpace,ProductSpace}},
+        V::AbstractVector{<:ElementarySpace},
+    )::PeriodicMPS where {F}
+    tensors = [make_tensor(V[mod1(i - 1, length(V))] ⊗ P[i] ← V[i])
+               for i in _check_matching_periods(P, V)]
+    return PeriodicMPS(tensors)
 end
 
 """
@@ -24,106 +40,40 @@ As in MPSKit, `V[i]` is the right virtual space of site `i`; the left space
 is `V[i-1]`, wrapping periodically.
 """
 function Random.rand(
-        rng::Random.AbstractRNG,
-        ::Type{PeriodicMPS},
-        elt::Type{<:Number},
-        N::Integer,
-        d::Integer,
-        D::Integer,
-    )
-    return Random.rand(rng, PeriodicMPS, elt, N, (d,), D)
+        rng::Random.AbstractRNG, ::Type{PeriodicMPS}, elt::Type{<:Number},
+        N::Integer, dimensions::Union{Integer,Tuple{Vararg{Integer}}}, D::Integer,
+    )::PeriodicMPS
+    return Random.rand(rng, PeriodicMPS, elt, N, _physical_space(dimensions), ℂ^D)
 end
 
 function Random.rand(
-        rng::Random.AbstractRNG,
-        ::Type{PeriodicMPS},
-        elt::Type{<:Number},
-        N::Integer,
-        physical_dimensions::Tuple{Vararg{Integer}},
-        D::Integer,
-    )
-    isempty(physical_dimensions) && throw(ArgumentError(
-        "at least one physical dimension is required"
-    ))
-    physical_space = reduce(⊗, ℂ^d for d in physical_dimensions)
-    return Random.rand(rng, PeriodicMPS, elt, N, physical_space, ℂ^D)
+        rng::Random.AbstractRNG, ::Type{PeriodicMPS}, elt::Type{<:Number},
+        N::Integer, P::Union{ElementarySpace,ProductSpace}, V::ElementarySpace,
+    )::PeriodicMPS
+    return Random.rand(rng, PeriodicMPS, elt, fill(P, N), fill(V, N))
 end
 
 function Random.rand(
-        rng::Random.AbstractRNG,
-        ::Type{PeriodicMPS},
-        elt::Type{<:Number},
-        N::Integer,
-        P::Union{ElementarySpace,ProductSpace},
-        V::ElementarySpace,
-    )
-    tensors = [Random.rand(rng, elt, V ⊗ P ← V) for _ in 1:N]
-    return PeriodicMPS(tensors)
-end
-
-function Random.rand(
-        rng::Random.AbstractRNG,
-        ::Type{PeriodicMPS},
-        elt::Type{<:Number},
+        rng::Random.AbstractRNG, ::Type{PeriodicMPS}, elt::Type{<:Number},
         P::AbstractVector{<:Union{ElementarySpace,ProductSpace}},
         V::AbstractVector{<:ElementarySpace},
-    )
-    tensors = [
-        Random.rand(
-            rng,
-            elt,
-            V[mod1(i - 1, length(V))] ⊗ P[i] ← V[i],
-        )
-        for i in _check_matching_periods(P, V)
-    ]
-    return PeriodicMPS(tensors)
+    )::PeriodicMPS
+    make_tensor(space::TensorKit.TensorMapSpace)::AbstractTensorMap = Random.rand(rng, elt, space)
+    return _mps_from_spaces(make_tensor, P, V)
 end
 
-function Random.rand(
-        ::Type{PeriodicMPS},
-        elt::Type{<:Number},
-        N::Integer,
-        d::Integer,
-        D::Integer,
-    )
-    return Random.rand(Random.default_rng(), PeriodicMPS, elt, N, d, D)
-end
+Random.rand(::Type{PeriodicMPS}, elt::Type{<:Number}, N::Integer,
+    dimensions::Union{Integer,Tuple{Vararg{Integer}}}, D::Integer,
+)::PeriodicMPS = Random.rand(Random.default_rng(), PeriodicMPS, elt, N, dimensions, D)
 
-function Random.rand(
-        ::Type{PeriodicMPS},
-        elt::Type{<:Number},
-        N::Integer,
-        physical_dimensions::Tuple{Vararg{Integer}},
-        D::Integer,
-    )
-    return Random.rand(
-        Random.default_rng(),
-        PeriodicMPS,
-        elt,
-        N,
-        physical_dimensions,
-        D,
-    )
-end
+Random.rand(::Type{PeriodicMPS}, elt::Type{<:Number}, N::Integer,
+    P::Union{ElementarySpace,ProductSpace}, V::ElementarySpace,
+)::PeriodicMPS = Random.rand(Random.default_rng(), PeriodicMPS, elt, N, P, V)
 
-function Random.rand(
-        ::Type{PeriodicMPS},
-        elt::Type{<:Number},
-        N::Integer,
-        P::Union{ElementarySpace,ProductSpace},
-        V::ElementarySpace,
-    )
-    return Random.rand(Random.default_rng(), PeriodicMPS, elt, N, P, V)
-end
-
-function Random.rand(
-        ::Type{PeriodicMPS},
-        elt::Type{<:Number},
-        P::AbstractVector{<:Union{ElementarySpace,ProductSpace}},
-        V::AbstractVector{<:ElementarySpace},
-    )
-    return Random.rand(Random.default_rng(), PeriodicMPS, elt, P, V)
-end
+Random.rand(::Type{PeriodicMPS}, elt::Type{<:Number},
+    P::AbstractVector{<:Union{ElementarySpace,ProductSpace}},
+    V::AbstractVector{<:ElementarySpace},
+)::PeriodicMPS = Random.rand(Random.default_rng(), PeriodicMPS, elt, P, V)
 
 """
     one_mps(elt, N, d, D) -> PeriodicMPS
@@ -139,70 +89,22 @@ Same with an elementary or product physical space `P` and virtual space `V`.
 Vectors of spaces are also accepted; `V[i]` specifies the right virtual space
 of site `i`, as for `rand`.
 """
-function one_mps(elt::Type{<:Number}, N::Int, d::Int, D::Int)
-    return one_mps(elt, N, (d,), D)
+function one_mps(elt::Type{<:Number}, N::Integer,
+        dimensions::Union{Integer,Tuple{Vararg{Integer}}}, D::Integer,
+    )::PeriodicMPS
+    return one_mps(elt, N, _physical_space(dimensions), ℂ^D)
 end
 
-function one_mps(
-        elt::Type{<:Number},
-        N::Int,
-        physical_dimensions::Tuple{Vararg{Integer}},
-        D::Int,
-    )
-    isempty(physical_dimensions) && throw(ArgumentError(
-        "at least one physical dimension is required"
-    ))
-    physical_space = reduce(⊗, ℂ^d for d in physical_dimensions)
-    return one_mps(elt, N, physical_space, ℂ^D)
+function one_mps(elt::Type{<:Number}, N::Integer,
+        P::Union{ElementarySpace,ProductSpace}, V::ElementarySpace,
+    )::PeriodicMPS
+    return one_mps(elt, fill(P, N), fill(V, N))
 end
 
-function one_mps(
-        elt::Type{<:Number},
-        N::Int,
-        P::Union{ElementarySpace,ProductSpace},
-        V::ElementarySpace,
-    )
-    tensors = [ones(elt, V ⊗ P ← V) for _ in 1:N]
-    return PeriodicMPS(tensors)
-end
-
-function one_mps(
-        elt::Type{<:Number},
+function one_mps(elt::Type{<:Number},
         P::AbstractVector{<:Union{ElementarySpace,ProductSpace}},
         V::AbstractVector{<:ElementarySpace},
-    )
-    tensors = [
-        ones(
-            elt,
-            V[mod1(i - 1, length(V))] ⊗ P[i] ← V[i],
-        )
-        for i in _check_matching_periods(P, V)
-    ]
-    return PeriodicMPS(tensors)
-end
-
-# Compatibility wrappers for the former two-physical-leg-specific constructor.
-function one_mps2(elt::Type{<:Number}, N::Int, d::Int, D::Int)
-    Base.depwarn("use one_mps(elt, N, (d, d), D)", :one_mps2)
-    return one_mps(elt, N, (d, d), D)
-end
-
-function one_mps2(
-        elt::Type{<:Number},
-        N::Int,
-        P::ElementarySpace,
-        V::ElementarySpace,
-    )
-    Base.depwarn("use one_mps(elt, N, P ⊗ P, V)", :one_mps2)
-    return one_mps(elt, N, P ⊗ P, V)
-end
-
-
-function one_mps2(
-        elt::Type{<:Number},
-        P::AbstractVector{<:ProductSpace},
-        V::AbstractVector{<:ElementarySpace},
-    )
-    Base.depwarn("use one_mps(elt, P, V)", :one_mps2)
-    return one_mps(elt, P, V)
+    )::PeriodicMPS
+    make_tensor(space::TensorKit.TensorMapSpace)::AbstractTensorMap = ones(elt, space)
+    return _mps_from_spaces(make_tensor, P, V)
 end
