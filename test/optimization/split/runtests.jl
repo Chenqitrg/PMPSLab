@@ -4,8 +4,9 @@ using LatticeIteratorLab: SweepState, Forward, Backward
 using PeriodicProductsLab
 using TensorLinearSolveLab
 using Test, Random, Logging
-using PMPSLab, ExperimentLab
-using PMPSLab: SplitProgress, AbstractStoppingCriterion
+using PMPSLab
+import AlgorithmsInterface as AI
+using PMPSLab: SplitProgress
 using PMPSLab: update!
 using PeriodicProductsLab
 using TensorKit
@@ -16,19 +17,32 @@ import PMPSLab: initial_approximation, split_tensor,
     paired_approximation, target_site_for
 
 # Small numerical fixtures share the same explicit initialization path as users.
-function test_split_state(target, approximation;
-                          solver=CholeskySolve(), environments=SplitEnvironmentPolicy())
+function test_split_state(target::PeriodicMPS, approximation::PeriodicMPS;
+        solver::S=CholeskySolve(), environments::E=SplitEnvironmentPolicy(),
+    )::Tuple{ALSSplit,PMPSLab.SplitState} where {S<:TensorLinearSolveLab.AbstractSolve,E<:SplitEnvironmentPolicy}
     algorithm = ALSSplit(sweep=CircularSweep(max_sweeps=1), solver=solver,
                          environments=environments)
-    return PMPSLab.initialize_split(target, approximation, algorithm; copy_initial=false)
+    return algorithm, AI.initialize_state(PMPSLab.SplitProblem(target), algorithm; iterate=approximation, copy_initial=false)
 end
 
-# History collection is a test consumer of onstep, not part of numerical state.
-function collect_split(target, algorithm)
+# Test consumer of the public A.I. protocol. Production execution uses AI.solve.
+function run_split!(algorithm::ALSSplit, state::PMPSLab.SplitState; onstep::F=Returns(nothing))::NamedTuple{(:mps,:progress)} where {F}
+    problem = PMPSLab.SplitProblem(state.target)
+    while !AI.is_finished!(problem, algorithm, state)
+        AI.increment!(state)
+        AI.step!(problem, algorithm, state)
+        onstep(state, state.progress)
+    end
+    return AI.finalize_state!(problem, algorithm, state)
+end
+
+function collect_split(target::PeriodicMPS, algorithm::ALSSplit)::Tuple{NamedTuple,Vector{SplitProgress}}
     events = SplitProgress[]
-    state = PMPSLab.initialize_split(target, algorithm)
-    result = fetch(start_run(ExperimentLab.algorithm_steps(state);
-        onstep=(_, event) -> push!(events, event), threaded=false))
+    state = AI.initialize_state(PMPSLab.SplitProblem(target), algorithm)
+    result = run_split!(algorithm, state; onstep=function collect_progress(::PMPSLab.SplitState, event::SplitProgress)::Nothing
+        push!(events, event)
+        return nothing
+    end)
     return result, events
 end
 
@@ -46,3 +60,5 @@ include("cost_regression_test.jl")
 
 include("nuclear_norm_test.jl")
 include("precision_performance_test.jl")
+
+include("regularization_contract_test.jl")

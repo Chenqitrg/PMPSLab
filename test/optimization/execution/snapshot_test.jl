@@ -5,18 +5,22 @@ using PMPSLab: RandomInitialization, SVDInitialization
     for sweep in (CircularSweep(max_sweeps=2), ZigzagSweep(max_sweeps=2))
         algorithm = ALSSplit(sweep=sweep, solver=LUSolve(),
             initialization=SVDInitialization(trunc=truncrank(1)))
-        run = initialize_split(target, algorithm)
-        snapshots = [ExperimentLab.copy_state(run)]
-        expected = fetch(start_run(ExperimentLab.algorithm_steps(run); threaded=false,
-            onstep=(_, _) -> push!(snapshots, ExperimentLab.copy_state(run))))
+        run = AI.initialize_state(PMPSLab.SplitProblem(target), algorithm)
+        snapshots = [PMPSLab.snapshot(run)]
+        expected = run_split!(algorithm, run; onstep=function capture_boundary(::PMPSLab.SplitState, ::PMPSLab.SplitProgress)::Nothing
+            push!(snapshots, PMPSLab.snapshot(run))
+            return nothing
+        end)
         for (index, saved) in enumerate(snapshots)
             boundary = index - 1
             @test saved.progress.completed_updates == boundary
-            @test all(saved.approximation[i] !== run.approximation[i] for i in 1:4)
-            restored = restore_split(saved, target)
+            @test all(saved.approximation[i] !== run.iterate[i] for i in 1:4)
+            restored = restore_split(saved, target, algorithm)
             visited_updates = Int[]
-            actual = fetch(start_run(ExperimentLab.algorithm_steps(restored); threaded=false,
-                onstep=(_, event) -> push!(visited_updates, event.completed_updates)))
+            actual = run_split!(algorithm, restored; onstep=function collect_updates(::PMPSLab.SplitState, event::PMPSLab.SplitProgress)::Nothing
+                push!(visited_updates, event.completed_updates)
+                return nothing
+            end)
             @test visited_updates == collect(boundary+1:expected.progress.completed_updates)
             @test dense(actual.mps) ≈ dense(expected.mps)
             @test actual.progress.completed_updates == expected.progress.completed_updates
@@ -29,22 +33,24 @@ end
 @testset "Captured tensors stay detached and incompatible targets are rejected" begin
     target = rand(PeriodicMPS, ComplexF64, 2, (2, 2), 1)
     algorithm = ALSSplit(sweep=CircularSweep(max_sweeps=1), solver=CholeskySolve())
-    run = initialize_split(target, algorithm)
-    snapshots = [ExperimentLab.copy_state(run)]
-    fetch(start_run(ExperimentLab.algorithm_steps(run); threaded=false,
-        onstep=(_, event) -> event.completed_updates == 1 && push!(snapshots, ExperimentLab.copy_state(run))))
+    run = AI.initialize_state(PMPSLab.SplitProblem(target), algorithm)
+    snapshots = [PMPSLab.snapshot(run)]
+    run_split!(algorithm, run; onstep=function capture_first(::PMPSLab.SplitState, event::PMPSLab.SplitProgress)::Nothing
+        event.completed_updates == 1 && push!(snapshots, PMPSLab.snapshot(run))
+        return nothing
+    end)
     saved = snapshots[end]
     before = copy(saved.approximation[1])
-    run.approximation[1] *= 2
+    run.iterate[1] *= 2
     @test saved.approximation[1] == before
-    restored = restore_split(saved, target)
-    restored.approximation[1] *= 3
+    restored = restore_split(saved, target, algorithm)
+    restored.iterate[1] *= 3
     @test saved.approximation[1] == before
     incompatible = rand(PeriodicMPS, ComplexF64, 2, (3, 3), 1)
-    @test_throws DimensionMismatch restore_split(saved, incompatible)
-    bad = SplitSnapshot(saved.approximation, saved.algorithm, saved.target_spaces,
-        PMPSLab.SplitProgress(completed_updates=1, site=4), saved.last_error, saved.stable_comparisons, saved.regularization)
-    @test_throws ArgumentError restore_split(bad, target)
+    @test_throws DimensionMismatch restore_split(saved, incompatible, algorithm)
+    bad = SplitSnapshot(saved.approximation, saved.target_spaces,
+        PMPSLab.SplitProgress(completed_updates=1, site=4), saved.stopping_criterion_state, saved.checked_iteration, saved.regularization)
+    @test_throws ArgumentError restore_split(bad, target, algorithm)
 end
 
 @testset "Graded split snapshots preserve spaces" begin
@@ -53,22 +59,23 @@ end
     target = rand(PeriodicMPS, ComplexF64, 2, p ⊗ p, v)
     algorithm = ALSSplit(initialization=RandomInitialization(virtual_spaces=fill(v, 4)),
         sweep=CircularSweep(max_sweeps=1), solver=LUSolve())
-    state = initialize_split(target, algorithm)
-    saved = ExperimentLab.copy_state(state)
-    restored = restore_split(saved, target)
-    @test dense(restored.approximation) == dense(state.approximation)
-    @test all(space(restored.approximation[i]) == space(state.approximation[i]) for i in 1:4)
+    state = AI.initialize_state(PMPSLab.SplitProblem(target), algorithm)
+    saved = PMPSLab.snapshot(state)
+    restored = restore_split(saved, target, algorithm)
+    @test dense(restored.iterate) == dense(state.iterate)
+    @test all(space(restored.iterate[i]) == space(state.iterate[i]) for i in 1:4)
 end
 
 @testset "Snapshot progress has one authoritative traversal count" begin
     target = rand(PeriodicMPS, ComplexF64, 2, (2, 2), 1)
-    algorithm = ALSSplit(sweep=CircularSweep(max_sweeps=1), solver=CholeskySolve())
-    state = initialize_split(target, algorithm)
-    saved = ExperimentLab.copy_state(state)
+    algorithm = ALSSplit(sweep=CircularSweep(max_sweeps=1), solver=CholeskySolve(),
+        stopping_criterion=PMPSLab.CostConvergence())
+    state = AI.initialize_state(PMPSLab.SplitProblem(target), algorithm)
+    saved = PMPSLab.snapshot(state)
     @test !hasproperty(saved, :pending_iteration)
-    @test restore_split(saved, target).progress === saved.progress
-    fetch(start_run(ExperimentLab.algorithm_steps(state); threaded=false))
-    saved = ExperimentLab.copy_state(state)
+    @test restore_split(saved, target, algorithm).progress === saved.progress
+    run_split!(algorithm, state)
+    saved = PMPSLab.snapshot(state)
     for bad in (
         (@set saved.progress.completed_updates = -1),
         (@set saved.progress.completed_updates = 5),
@@ -76,9 +83,9 @@ end
         (@set saved.progress.site = 1),
         (@set saved.progress.direction = "backward"),
         (@set saved.progress.sweep_completed = false),
-        (@set saved.stable_comparisons = 10),
+        (@set saved.stopping_criterion_state.stable_comparisons = 10),
     )
-        @test_throws ArgumentError restore_split(bad, target)
+        @test_throws ArgumentError restore_split(bad, target, algorithm)
     end
 end
 
@@ -101,13 +108,15 @@ end
 @testset "Restore delegates nonconsecutive cursor semantics to the sweep" begin
     target = rand(PeriodicMPS, ComplexF64, 2, (2, 2), 1)
     algorithm = ALSSplit(sweep=SpacedCursorSweep(), solver=CholeskySolve())
-    state = initialize_split(target, algorithm)
-    snapshots = [ExperimentLab.copy_state(state)]
-    expected = fetch(start_run(ExperimentLab.algorithm_steps(state); threaded=false,
-        onstep=(_, _) -> push!(snapshots, ExperimentLab.copy_state(state))))
+    state = AI.initialize_state(PMPSLab.SplitProblem(target), algorithm)
+    snapshots = [PMPSLab.snapshot(state)]
+    expected = run_split!(algorithm, state; onstep=function capture_cursor(::PMPSLab.SplitState, ::PMPSLab.SplitProgress)::Nothing
+        push!(snapshots, PMPSLab.snapshot(state))
+        return nothing
+    end)
     for saved in snapshots
-        restored = restore_split(saved, target)
-        actual = fetch(start_run(ExperimentLab.algorithm_steps(restored); threaded=false))
+        restored = restore_split(saved, target, algorithm)
+        actual = run_split!(algorithm, restored)
         @test actual.progress.completed_updates == 4
         @test dense(actual.mps) ≈ dense(expected.mps)
     end
@@ -116,13 +125,15 @@ end
 @testset "Zero sweeps return an initial summary without events" begin
     target = rand(PeriodicMPS, ComplexF64, 2, (2, 2), 1)
     algorithm = ALSSplit(sweep=CircularSweep(max_sweeps=0), solver=CholeskySolve())
-    state = initialize_split(target, algorithm)
-    restored = restore_split(ExperimentLab.copy_state(state), target)
+    state = AI.initialize_state(PMPSLab.SplitProblem(target), algorithm)
+    restored = restore_split(PMPSLab.snapshot(state), target, algorithm)
     events = PMPSLab.SplitProgress[]
-    result = fetch(start_run(ExperimentLab.algorithm_steps(restored); threaded=false,
-        onstep=(_, event) -> push!(events, event)))
+    result = run_split!(algorithm, restored; onstep=function collect_events(::PMPSLab.SplitState, event::PMPSLab.SplitProgress)::Nothing
+        push!(events, event)
+        return nothing
+    end)
     @test result isa NamedTuple{(:mps, :progress)}
-    @test result.mps === restored.approximation
+    @test result.mps === restored.iterate
     @test result.progress.completed_updates == 0
     @test isnothing(result.progress.site)
     @test isempty(events)
