@@ -1,4 +1,4 @@
-using PMPSLab: initialize_split, restore_split, SplitSnapshot
+using PMPSLab: restore_split, SplitSnapshot
 include("generator_api_test.jl")
 include("snapshot_test.jl")
 include("stopping_snapshot_test.jl")
