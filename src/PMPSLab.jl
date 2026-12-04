@@ -1,15 +1,12 @@
 module PMPSLab
 
 using TensorKit, LinearAlgebra
-using Configurations: @option
 using MPSKit: GenericMPSTensor, PeriodicVector, TruncationStrategy
-using ExperimentLab: ExperimentLab, AbstractAlgorithmConfig
-import ExperimentLab: algorithm_steps
-using ResumableFunctions: ResumableFunctions, @resumable, @yield
+import AlgorithmsInterface as AI
 import Base: split
 import TensorKit: scalartype
 import MPSKit: left_virtualspace, right_virtualspace, physicalspace
-import MPSKit, Random, Configurations, MatrixAlgebraKit
+import MPSKit, Random, MatrixAlgebraKit
 import PeriodicProductsLab, TensorLinearSolveLab, LatticeIteratorLab
 
 # Construct and inspect periodic MPS values.
@@ -26,16 +23,18 @@ export build_transfer_cache, rebuild_transfer_cache!
 export split, ALSSplit, initial_approximation
 
 # Specialized policies and algorithm-author interfaces use qualified names.
+public AbstractTransferPolicy, AbstractGaugeFix, AbstractInitialization, AbstractRegularization, AbstractSplit
 public DenseTransferMatrix, TruncatedTransferMatrix
-public AbstractGaugeFix, P_decomp, find_projectors, AbstractTransferPolicy
+public P_decomp, find_projectors
 public rebuild_left_transfer_cache!, rebuild_right_transfer_cache!
 public RandomInitialization, IdentityInitialization, SVDInitialization, GaugeInitialization
 public SplitEnvironmentPolicy, NuclearNorm, NoRegularization, GeometricDecay
 public NoStopping, CostTolerance, CostConvergence
-public AbstractSplit, AbstractSplitState, AbstractInitialization
-public AbstractStoppingCriterion, check_convergence
-public SplitState, initialize_split, SplitProgress
+public SplitProblem, SplitState, SplitProgress
+public check_convergence
 public SplitSnapshot, snapshot, restore_split
+public initialize_regularization, regularized_solution, update_regularization!, restore_regularization
+public regularization_scale, regularization_penalty
 
 include("representation/container.jl")
 include("representation/show.jl")
@@ -52,8 +51,8 @@ include("transfers/show.jl")
 include("gauge/pseudopow.jl")
 include("gauge/projector.jl")
 include("gauge/interface.jl")
-include("environments/periodic.jl")
 include("environments/policy.jl")
+include("environments/periodic.jl")
 include("environments/distance.jl")
 include("environments/show.jl")
 
@@ -67,8 +66,8 @@ include("optimization/als/local_equation.jl")
 include("optimization/als/regularization.jl")
 include("optimization/als/update.jl")
 include("optimization/als/iteration.jl")
-include("execution/run.jl")
+include("execution/stopping.jl")
 include("execution/snapshot.jl")
-include("configuration.jl")
+include("execution/run.jl")
 
 end

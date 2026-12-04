@@ -1,4 +1,5 @@
-abstract type AbstractInitialization <: ExperimentLab.AbstractAlgorithmConfig end
+"""Construct a paired single-physical-leg approximation through initial_approximation(target, strategy)."""
+abstract type AbstractInitialization <: AI.Algorithm end
 
 """
     RandomInitialization(; virtual_spaces)
@@ -6,7 +7,7 @@ abstract type AbstractInitialization <: ExperimentLab.AbstractAlgorithmConfig en
 Initialize the split approximation with random tensors on the supplied
 right virtual spaces: `virtual_spaces[i] == right_virtualspace(mps, i)`.
 """
-Configurations.@option struct RandomInitialization{V<:ElementarySpace} <: AbstractInitialization
+Base.@kwdef struct RandomInitialization{V<:ElementarySpace} <: AbstractInitialization
     virtual_spaces::MPSKit.PeriodicVector{V}
 end
 
@@ -36,7 +37,7 @@ end
 Initialize the split approximation with identity-like tensors on the supplied
 right virtual spaces: `virtual_spaces[i] == right_virtualspace(mps, i)`.
 """
-Configurations.@option struct IdentityInitialization{V<:ElementarySpace} <: AbstractInitialization
+Base.@kwdef struct IdentityInitialization{V<:ElementarySpace} <: AbstractInitialization
     virtual_spaces::MPSKit.PeriodicVector{V}
 end
 
@@ -56,7 +57,7 @@ end
 Initialize each pair of split tensors from a local singular-value
 decomposition using `trunc`.
 """
-Configurations.@option struct SVDInitialization{T<:MPSKit.TruncationStrategy} <: AbstractInitialization
+Base.@kwdef struct SVDInitialization{T<:MPSKit.TruncationStrategy} <: AbstractInitialization
     trunc::T = MPSKit.TruncationStrategy()
 end
 
@@ -89,7 +90,7 @@ end
 
 Apply an initialization followed by periodic projector gauge fixing.
 """
-Configurations.@option struct GaugeInitialization{
+Base.@kwdef struct GaugeInitialization{
         S<:AbstractInitialization,
         C<:AbstractGaugeFix,
     } <: AbstractInitialization
