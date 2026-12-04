@@ -1,6 +1,6 @@
 using PMPSLab: SplitEnvironmentPolicy, NuclearNorm
 using Test, Random, Logging, TensorKit, PMPSLab
-import ExperimentLab, LatticeIteratorLab, TensorLinearSolveLab, PeriodicProductsLab
+import LatticeIteratorLab, TensorLinearSolveLab, PeriodicProductsLab
 
 @testset "NNR local solves preserve the tensor precision before storage" begin
     Random.seed!(714)
@@ -9,13 +9,13 @@ import ExperimentLab, LatticeIteratorLab, TensorLinearSolveLab, PeriodicProducts
         algorithm = ALSSplit(sweep=LatticeIteratorLab.CircularSweep(max_sweeps=2),
             solver=TensorLinearSolveLab.CholeskySolve(),
             regularization=NuclearNorm(schedule=PMPSLab.GeometricDecay(initial=0.01, factor=0.5)))
-        state = PMPSLab.initialize_split(target, algorithm)
-        tensor, cost = PMPSLab._solve_local_update(state, first(state.pending_iteration))
+        state = AI.initialize_state(PMPSLab.SplitProblem(target), algorithm)
+        tensor, cost = PMPSLab._solve_local_update(algorithm, state, first(state.pending_iteration))
         @test scalartype(tensor) === T
         @test isfinite(cost)
-        result = with_logger(NullLogger()) do
-            fetch(ExperimentLab.start_run(ExperimentLab.algorithm_steps(state); threaded=false))
-        end
+        result = with_logger(function run_quietly()::NamedTuple{(:mps,:progress)}
+            return run_split!(algorithm, state)
+        end, NullLogger())
         @test all(scalartype(t) === T for t in result.mps)
         @test all(scalartype(t) === T for t in state.regularization.auxiliary)
         @test all(scalartype(t) === T for t in state.regularization.dual)
@@ -29,8 +29,8 @@ end
         algorithm = ALSSplit(sweep=LatticeIteratorLab.CircularSweep(max_sweeps=1),
             solver=TensorLinearSolveLab.CholeskySolve(),
             regularization=NuclearNorm(schedule=PMPSLab.GeometricDecay(; initial, minimum=0)))
-        state = PMPSLab.initialize_split(target, algorithm)
-        @test_throws ArgumentError PMPSLab._solve_local_update(state, first(state.pending_iteration))
+        state = AI.initialize_state(PMPSLab.SplitProblem(target), algorithm)
+        @test_throws ArgumentError PMPSLab._solve_local_update(algorithm, state, first(state.pending_iteration))
     end
 end
 
@@ -55,9 +55,9 @@ end
         algorithm=TensorLinearSolveLab.KrylovKit.GMRES(tol=1e-10, maxiter=100))
     algorithm = ALSSplit(sweep=LatticeIteratorLab.CircularSweep(max_sweeps=1), solver=solver,
         environments=SplitEnvironmentPolicy(normal=policy))
-    state = PMPSLab.initialize_split(target, algorithm)
+    state = AI.initialize_state(PMPSLab.SplitProblem(target), algorithm)
     transfer = PeriodicProductsLab.environment(state.normal_cache, 1)
-    x = transpose(state.approximation[1], ((2,), (1, 3)))
+    x = transpose(state.iterate[1], ((2,), (1, 3)))
     rhs = PMPSLab._split_norm_action(2x, transfer)
     direct_bytes, wrapped_bytes = unregularized_solve_allocations(solver, x, transfer, rhs)
     # Allow small wrapper overhead, but not extra tensor-sized temporaries.

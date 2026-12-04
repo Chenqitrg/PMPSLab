@@ -1,5 +1,4 @@
 using PMPSLab: DenseTransferMatrix, TruncatedTransferMatrix, SVDInitialization, SplitEnvironmentPolicy, NuclearNorm
-using PMPSLab: AbstractTransferPolicy
 @testset "split transfer policies — construction and defaults" begin
     dense_policy = DenseTransferPolicy()
     truncated_policy = TruncatedTransferPolicy(; trunc=TruncationStrategy(maxrank=2))
@@ -28,7 +27,7 @@ using PMPSLab: AbstractTransferPolicy
     )
     @test algorithm.environments.normal isa DenseTransferPolicy
     @test algorithm.environments.mixed isa DenseTransferPolicy
-    @test dense_policy isa AbstractTransferPolicy
+    @test dense_policy isa AI.Algorithm
 end
 
 @testset "SplitState — norm and mixed transfer policies are independent" begin
@@ -49,7 +48,7 @@ end
     )
 
     for (environments, norm_type, mixed_type) in cases
-        ctx = test_split_state(mpsA, deepcopy(mpsB); environments)
+        algorithm, ctx = test_split_state(mpsA, deepcopy(mpsB); environments)
         @test !hasproperty(ctx, :environments)
         @test environment(ctx.normal_cache, 1) isa norm_type
         @test environment(ctx.mixed_cache, 1) isa mixed_type
@@ -69,11 +68,11 @@ end
         normal=dense_policy,
         mixed=truncated_policy,
     )
-    direct_ctx = test_split_state(
+    direct_algorithm, direct_ctx = test_split_state(
         mpsA, deepcopy(mpsB); environments=direct_environments
     )
     _, direct_cost = update!(
-        direct_ctx,
+        direct_algorithm, direct_ctx,
         SweepState{Forward}(1, 0),
     )
     @test isfinite(direct_cost)
@@ -85,21 +84,21 @@ end
         mixed=truncated_policy,
     )
     krylov = KrylovSolve(; algorithm=GMRES(; maxiter=100, tol=1e-12))
-    krylov_ctx = test_split_state(
+    krylov_algorithm, krylov_ctx = test_split_state(
         mpsA, deepcopy(mpsB); solver=krylov, environments=factored_environments
     )
     _, krylov_cost = update!(
-        krylov_ctx,
+        krylov_algorithm, krylov_ctx,
         SweepState{Forward}(1, 0),
     )
     @test isfinite(krylov_cost)
 
     # Direct solvers may materialize a factored normal environment locally.
-    factored_direct_ctx = test_split_state(
+    factored_direct_algorithm, factored_direct_ctx = test_split_state(
         mpsA, deepcopy(mpsB); environments=factored_environments
     )
     _, factored_direct_cost = update!(
-        factored_direct_ctx,
+        factored_direct_algorithm, factored_direct_ctx,
         SweepState{Forward}(1, 0),
     )
     @test isfinite(factored_direct_cost)
@@ -110,7 +109,7 @@ end
         solver=CholeskySolve(),
         environments=factored_environments,
     )
-    @test_nowarn PMPSLab.initialize_split(mpsA, direct_algorithm)
+    @test_nowarn AI.initialize_state(PMPSLab.SplitProblem(mpsA), direct_algorithm)
 end
 
 @testset "NNR shifted Krylov solve agrees with a dense solve" begin
